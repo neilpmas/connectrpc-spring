@@ -41,6 +41,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -217,21 +218,24 @@ public class ConnectFilter implements WebFilter {
 		}
 		Duration invocationTimeout = timeout;
 
-		return DataBufferUtils.join(request.getBody())
+		// DataBufferUtils.join's maxByteCount form enforces maxMessageSizeBytes while the
+		// body is still streaming in, raising DataBufferLimitException as soon as it's
+		// exceeded -- the single-argument join() used to be called here instead, which
+		// buffers the entire request body in memory before any size check ever runs,
+		// defeating the point of a message-size limit for an oversized request.
+		int maxBytes = (int) Math.min(this.maxMessageSizeBytes, Integer.MAX_VALUE);
+		return DataBufferUtils.join(request.getBody(), maxBytes)
 			.defaultIfEmpty(exchange.getResponse().bufferFactory().wrap(new byte[0]))
 			.flatMap((dataBuffer) -> {
-				int byteCount = dataBuffer.readableByteCount();
-				if (byteCount > this.maxMessageSizeBytes) {
-					DataBufferUtils.release(dataBuffer);
-					return writeConnectError(exchange.getResponse(), "resource_exhausted",
-							"Message size " + byteCount + " exceeds maximum " + this.maxMessageSizeBytes + " bytes",
-							HttpStatus.CONTENT_TOO_LARGE);
-				}
-				byte[] bodyBytes = new byte[byteCount];
+				byte[] bodyBytes = new byte[dataBuffer.readableByteCount()];
 				dataBuffer.read(bodyBytes);
 				DataBufferUtils.release(dataBuffer);
 				return invokeMethod(exchange, entry, bodyBytes, codec, invocationTimeout);
-			});
+			})
+			.onErrorResume(DataBufferLimitException.class,
+					(ex) -> writeConnectError(exchange.getResponse(), "resource_exhausted",
+							"Message size exceeds maximum " + this.maxMessageSizeBytes + " bytes",
+							HttpStatus.CONTENT_TOO_LARGE));
 	}
 
 	// CORS preflight response per https://connectrpc.com/docs/cors/: no gRPC method is

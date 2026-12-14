@@ -50,7 +50,7 @@ That's the entire change. No `@ComponentScan`, no manual bean wiring, no changes
 
 == What Just Happened
 
-When the starter is on the classpath of a reactive Spring Boot application, its autoconfiguration activates automatically. It discovers every `BindableService` bean in the context and exposes each RPC at `POST /connect/\{package}.\{Service}/\{Method}`, content-negotiating between `application/json` and `application/proto`.
+When the starter is on the classpath of a reactive Spring Boot application, its autoconfiguration activates automatically. It discovers every `BindableService` bean in the context and exposes each *unary* RPC under a `/connect` path prefix (configurable -- see xref:configuration-properties.adoc[Configuration Properties]) at `POST /connect/\{package}.\{Service}/\{Method}`, dispatching based on each request's `Content-Type` header (`application/json` or `application/proto`) -- there's no `Accept`-header negotiation.
 
 The gRPC service you already had is now reachable from any HTTP client, including a browser:
 

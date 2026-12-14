@@ -41,6 +41,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -217,21 +218,24 @@ public class ConnectFilter implements WebFilter {
 		}
 		Duration invocationTimeout = timeout;
 
-		return DataBufferUtils.join(request.getBody())
+		// DataBufferUtils.join's maxByteCount form enforces maxMessageSizeBytes while the
+		// body is still streaming in, raising DataBufferLimitException as soon as it's
+		// exceeded -- the single-argument join() used to be called here instead, which
+		// buffers the entire request body in memory before any size check ever runs,
+		// defeating the point of a message-size limit for an oversized request.
+		int maxBytes = (int) Math.min(this.maxMessageSizeBytes, Integer.MAX_VALUE);
+		return DataBufferUtils.join(request.getBody(), maxBytes)
 			.defaultIfEmpty(exchange.getResponse().bufferFactory().wrap(new byte[0]))
 			.flatMap((dataBuffer) -> {
-				int byteCount = dataBuffer.readableByteCount();
-				if (byteCount > this.maxMessageSizeBytes) {
-					DataBufferUtils.release(dataBuffer);
-					return writeConnectError(exchange.getResponse(), "resource_exhausted",
-							"Message size " + byteCount + " exceeds maximum " + this.maxMessageSizeBytes + " bytes",
-							HttpStatus.CONTENT_TOO_LARGE);
-				}
-				byte[] bodyBytes = new byte[byteCount];
+				byte[] bodyBytes = new byte[dataBuffer.readableByteCount()];
 				dataBuffer.read(bodyBytes);
 				DataBufferUtils.release(dataBuffer);
 				return invokeMethod(exchange, entry, bodyBytes, codec, invocationTimeout);
-			});
+			})
+			.onErrorResume(DataBufferLimitException.class,
+					(ex) -> writeConnectError(exchange.getResponse(), "resource_exhausted",
+							"Message size exceeds maximum " + this.maxMessageSizeBytes + " bytes",
+							HttpStatus.CONTENT_TOO_LARGE));
 	}
 
 	// CORS preflight response per https://connectrpc.com/docs/cors/: no gRPC method is
@@ -456,15 +460,40 @@ public class ConnectFilter implements WebFilter {
 			json.append("]");
 		}
 		json.append("}");
-		DataBuffer buffer = response.bufferFactory().wrap(json.toString().getBytes());
+		DataBuffer buffer = response.bufferFactory().wrap(json.toString().getBytes(StandardCharsets.UTF_8));
 		return response.writeWith(Mono.just(buffer));
 	}
 
+	// Per RFC 8259 §7, raw control characters (U+0000-U+001F) are illegal unescaped
+	// inside
+	// a JSON string -- routine in exception messages (e.g. a stack trace's line breaks),
+	// so these must be escaped, not just '\' and '"'.
 	private String escapeJson(@Nullable String value) {
 		if (value == null) {
 			return "";
 		}
-		return value.replace("\\", "\\\\").replace("\"", "\\\"");
+		StringBuilder escaped = new StringBuilder(value.length());
+		for (int i = 0; i < value.length(); i++) {
+			char c = value.charAt(i);
+			switch (c) {
+				case '\\' -> escaped.append("\\\\");
+				case '"' -> escaped.append("\\\"");
+				case '\b' -> escaped.append("\\b");
+				case '\f' -> escaped.append("\\f");
+				case '\n' -> escaped.append("\\n");
+				case '\r' -> escaped.append("\\r");
+				case '\t' -> escaped.append("\\t");
+				default -> {
+					if (c < 0x20) {
+						escaped.append(String.format("\\u%04x", (int) c));
+					}
+					else {
+						escaped.append(c);
+					}
+				}
+			}
+		}
+		return escaped.toString();
 	}
 
 	private enum Codec {

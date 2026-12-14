@@ -284,6 +284,41 @@ class ConnectFilterEndToEndTests {
 	}
 
 	@Test
+	void errorMessageWithControlCharacters_shouldEscapeThemInJsonResponse() {
+		SayHelloRequest request = SayHelloRequest.newBuilder().setName("trigger-control-chars").build();
+
+		this.webTestClient.post()
+			.uri("/connect/greet.v1.GreetService/SayHello")
+			.contentType(APPLICATION_PROTO)
+			.bodyValue(request.toByteArray())
+			.exchange()
+			.expectStatus()
+			.isBadRequest()
+			.expectBody()
+			.jsonPath("$.code")
+			.isEqualTo("invalid_argument")
+			.jsonPath("$.message")
+			.isEqualTo("line one\nline two\t\"quoted\"");
+	}
+
+	@Test
+	void streamingMethod_shouldReturn404WithUnimplementedCode() {
+		// A streaming method is excluded from the registry entirely (see
+		// ConnectServiceRegistry) rather than being dispatched as if it were unary, which
+		// would otherwise hang the request and leak the handler's state.
+		this.webTestClient.post()
+			.uri("/connect/greet.v1.GreetService/SayHelloStream")
+			.contentType(APPLICATION_PROTO)
+			.bodyValue(SayHelloRequest.newBuilder().setName("World").build().toByteArray())
+			.exchange()
+			.expectStatus()
+			.isNotFound()
+			.expectBody()
+			.jsonPath("$.code")
+			.isEqualTo("unimplemented");
+	}
+
+	@Test
 	void triggerDetails_shouldReturnUnavailableWithStructuredDetails() throws Exception {
 		SayHelloRequest request = SayHelloRequest.newBuilder().setName("trigger-details").build();
 

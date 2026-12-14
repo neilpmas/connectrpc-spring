@@ -22,6 +22,7 @@ import java.util.List;
 import dev.neilmason.connect.test.greet.v1.SayHelloRequest;
 import dev.neilmason.connect.testapp.CountingInterceptor;
 import dev.neilmason.connect.testapp.GreetServiceImpl;
+import dev.neilmason.connect.testapp.NameRecordingInterceptor;
 import dev.neilmason.connect.testapp.OrderRecordingInterceptor;
 import dev.neilmason.connect.testapp.RejectingInterceptor;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.util.unit.DataSize;
@@ -107,6 +109,29 @@ class GlobalConnectInterceptorEndToEndTests {
 		}
 	}
 
+	@Test
+	@SuppressWarnings("unchecked")
+	void globalInterceptors_shouldRunInBeanMethodOrderAnnotationOrder() {
+		try (var context = new AnnotationConfigApplicationContext(OrderAnnotatedInterceptorsConfig.class)) {
+			List<String> invocationOrder = context.getBean("invocationOrder", List.class);
+			ConnectServiceRegistry registry = new ConnectServiceRegistry(List.of(new GreetServiceImpl()), context);
+			WebTestClient webTestClient = webTestClient(registry);
+
+			webTestClient.post()
+				.uri("/connect/greet.v1.GreetService/SayHello")
+				.contentType(APPLICATION_PROTO)
+				.bodyValue(SayHelloRequest.newBuilder().setName("World").build().toByteArray())
+				.exchange()
+				.expectStatus()
+				.isOk();
+
+			// Neither interceptor implements Ordered, so this only passes if @Order on
+			// the
+			// @Bean factory method itself is what's being resolved.
+			assertThat(invocationOrder).containsExactly("first", "second");
+		}
+	}
+
 	private static WebTestClient webTestClient(ConnectServiceRegistry registry) {
 		ConnectFilter filter = new ConnectFilter(registry, "/connect", DataSize.ofMegabytes(4).toBytes(), false,
 				List.of());
@@ -155,6 +180,30 @@ class GlobalConnectInterceptorEndToEndTests {
 		@GlobalConnectInterceptor
 		OrderRecordingInterceptor firstInterceptor(List<String> invocationOrder) {
 			return new OrderRecordingInterceptor("first", invocationOrder, 1);
+		}
+
+	}
+
+	@Configuration
+	static class OrderAnnotatedInterceptorsConfig {
+
+		@Bean
+		List<String> invocationOrder() {
+			return new ArrayList<>();
+		}
+
+		@Bean
+		@GlobalConnectInterceptor
+		@Order(2)
+		NameRecordingInterceptor secondInterceptor(List<String> invocationOrder) {
+			return new NameRecordingInterceptor("second", invocationOrder);
+		}
+
+		@Bean
+		@GlobalConnectInterceptor
+		@Order(1)
+		NameRecordingInterceptor firstInterceptor(List<String> invocationOrder) {
+			return new NameRecordingInterceptor("first", invocationOrder);
 		}
 
 	}

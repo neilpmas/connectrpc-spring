@@ -15,4 +15,7 @@ message SayHelloResponse {
 
 service GreetService {
   rpc SayHello(SayHelloRequest) returns (SayHelloResponse);
+  // Exists only so tests can prove a streaming method is excluded from
+  // ConnectServiceRegistry rather than dispatched as if it were unary.
+  rpc SayHelloStream(SayHelloRequest) returns (stream SayHelloResponse);
 }

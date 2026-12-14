@@ -58,9 +58,20 @@ public class GreetServiceImpl extends GreetServiceGrpc.GreetServiceImplBase {
 					Thread.currentThread().interrupt();
 				}
 			}
+			case "trigger-control-chars" -> {
+				responseObserver.onError(
+						Status.INVALID_ARGUMENT.withDescription("line one\nline two\t\"quoted\"").asRuntimeException());
+				return;
+			}
 			default -> {
 			}
 		}
+		responseObserver.onNext(SayHelloResponse.newBuilder().setGreeting("Hello, " + request.getName() + "!").build());
+		responseObserver.onCompleted();
+	}
+
+	@Override
+	public void sayHelloStream(SayHelloRequest request, StreamObserver<SayHelloResponse> responseObserver) {
 		responseObserver.onNext(SayHelloResponse.newBuilder().setGreeting("Hello, " + request.getName() + "!").build());
 		responseObserver.onCompleted();
 	}

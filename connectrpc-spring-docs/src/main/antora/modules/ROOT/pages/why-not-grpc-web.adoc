@@ -1,7 +1,7 @@
 [[why-not-grpc-web]]
 = Why Not gRPC-Web?
 
-Edge runtimes -- Cloudflare Workers and similar -- can't originate native gRPC. There's no `http2.connect`, and no way to send HTTP/2 trailers over `fetch()`. If your browser, mobile app, or edge function needs to call a gRPC service directly, native gRPC is off the table before you write a line of code.
+Edge runtimes -- Cloudflare Workers and similar -- can't originate native gRPC. There's no `http2.connect`, and `fetch()` has no way to read the HTTP/2 response trailers gRPC uses to carry `grpc-status`/`grpc-message`. If your browser or edge function needs to call a gRPC service directly, native gRPC is off the table before you write a line of code. (This doesn't apply to native mobile apps: `grpc-java`/OkHttp/Cronet on Android and `grpc-swift` on iOS speak native gRPC directly all the time -- it's specifically `fetch()`-only, browser-constrained clients this affects.)
 
 == gRPC-Web looks like the fix. It isn't.
 
@@ -11,7 +11,7 @@ This isn't a hypothetical: it's exactly what happened building the application t
 
 == Connect protocol is the actual fix
 
-The https://connectrpc.com[Connect protocol] is a simple, direct HTTP mapping: `POST /\{package}.\{Service}/\{Method}`, with a protobuf or JSON body. Any `fetch()`-based client can speak it with no special library, no proxy, and no bridge -- because it *is* ordinary HTTP, not a variant wire format layered on top of it.
+The https://connectrpc.com[Connect protocol] is a simple, direct HTTP mapping: `POST /\{package}.\{Service}/\{Method}`, with a protobuf or JSON body (`connectrpc-spring` serves this under a `/connect` path prefix by default -- see xref:getting-started.adoc[Getting Started]). For unary RPCs -- the only kind `connectrpc-spring` currently serves -- any `fetch()`-based client can speak it with no special library, no proxy, and no bridge, because it *is* ordinary HTTP, not a variant wire format layered on top of it. Connect's streaming variants use an envelope-framed wire format closer to gRPC-Web, but this library doesn't expose those.
 
 Crucially, it reuses the exact same `.proto`-generated service code as native gRPC. `connectrpc-spring` doesn't ask you to write a second implementation, a REST controller, or a translation layer -- it dispatches through the real generated `ServerCallHandler` for each `BindableService` bean already in your application context. Add the starter, and the service you already wrote becomes callable both ways: native gRPC for server-to-server traffic, Connect for anything that only speaks HTTP.
 

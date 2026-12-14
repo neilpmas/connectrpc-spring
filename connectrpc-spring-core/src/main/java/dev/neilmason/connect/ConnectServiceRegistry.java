@@ -17,6 +17,7 @@
 package dev.neilmason.connect;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,10 +28,13 @@ import io.grpc.ServerInterceptor;
 import io.grpc.ServerInterceptors;
 import io.grpc.ServerMethodDefinition;
 import io.grpc.ServerServiceDefinition;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.context.ApplicationContext;
-import org.springframework.core.annotation.AnnotationAwareOrderComparator;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 /**
  * Indexes a set of {@link BindableService} beans by their Connect protocol method path
@@ -40,6 +44,8 @@ import org.springframework.core.annotation.AnnotationAwareOrderComparator;
  * @author Neil Mason
  */
 public class ConnectServiceRegistry {
+
+	private static final Log logger = LogFactory.getLog(ConnectServiceRegistry.class);
 
 	private final Map<String, MethodEntry> methods = new ConcurrentHashMap<>();
 
@@ -82,21 +88,52 @@ public class ConnectServiceRegistry {
 			}
 			for (ServerMethodDefinition<?, ?> methodDef : definition.getMethods()) {
 				MethodDescriptor<?, ?> descriptor = methodDef.getMethodDescriptor();
+				// This filter (and SynthesizedServerCall) only ever drives one request
+				// message through one handler and waits for one response -- there's no
+				// support for a streaming ServerCall.Listener contract. Dispatching a
+				// streaming method (e.g. grpc.health.v1.Health/Watch, reachable through
+				// this
+				// library's own autoconfigured health endpoint) as if it were unary hangs
+				// the request and leaks the handler's watcher, so such methods are
+				// excluded
+				// from the registry entirely: callers get a clean "unimplemented"
+				// instead.
+				if (descriptor.getType() != MethodDescriptor.MethodType.UNARY) {
+					logger.warn("Not registering " + descriptor.getFullMethodName() + ": method type "
+							+ descriptor.getType() + " is not supported by this unary-only Connect transport");
+					continue;
+				}
 				// fullMethodName is "package.Service/MethodName"
 				this.methods.put(descriptor.getFullMethodName(), new MethodEntry(methodDef, descriptor));
 			}
 		}
 	}
 
+	// Mirrors spring-grpc-core's DefaultGrpcServiceConfigurer ordering, but resolves
+	// @Order via ApplicationContext.findAnnotationOnBean() rather than
+	// AnnotationAwareOrderComparator.sort() on the raw bean instances: the latter has no
+	// access to a @Bean factory method's annotations, so @Order on a
+	// @GlobalConnectInterceptor @Bean method (exactly where this library's own Javadoc
+	// documents it) was silently ignored.
 	private static List<ServerInterceptor> findGlobalInterceptors(ApplicationContext applicationContext) {
-		List<ServerInterceptor> interceptors = new ArrayList<>();
-		applicationContext.getBeansWithAnnotation(GlobalConnectInterceptor.class).values().forEach((bean) -> {
+		Map<String, Object> beansByName = applicationContext.getBeansWithAnnotation(GlobalConnectInterceptor.class);
+		List<Map.Entry<String, ServerInterceptor>> interceptors = new ArrayList<>();
+		beansByName.forEach((name, bean) -> {
 			if (bean instanceof ServerInterceptor serverInterceptor) {
-				interceptors.add(serverInterceptor);
+				interceptors.add(Map.entry(name, serverInterceptor));
 			}
 		});
-		AnnotationAwareOrderComparator.sort(interceptors);
-		return interceptors;
+		interceptors
+			.sort(Comparator.comparingInt((entry) -> orderOf(applicationContext, entry.getKey(), entry.getValue())));
+		return interceptors.stream().map(Map.Entry::getValue).toList();
+	}
+
+	private static int orderOf(ApplicationContext applicationContext, String beanName, ServerInterceptor interceptor) {
+		if (interceptor instanceof Ordered ordered) {
+			return ordered.getOrder();
+		}
+		Order order = applicationContext.findAnnotationOnBean(beanName, Order.class);
+		return (order != null) ? order.value() : Ordered.LOWEST_PRECEDENCE;
 	}
 
 	/**

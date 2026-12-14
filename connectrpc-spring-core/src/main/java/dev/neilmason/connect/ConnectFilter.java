@@ -460,15 +460,40 @@ public class ConnectFilter implements WebFilter {
 			json.append("]");
 		}
 		json.append("}");
-		DataBuffer buffer = response.bufferFactory().wrap(json.toString().getBytes());
+		DataBuffer buffer = response.bufferFactory().wrap(json.toString().getBytes(StandardCharsets.UTF_8));
 		return response.writeWith(Mono.just(buffer));
 	}
 
+	// Per RFC 8259 §7, raw control characters (U+0000-U+001F) are illegal unescaped
+	// inside
+	// a JSON string -- routine in exception messages (e.g. a stack trace's line breaks),
+	// so these must be escaped, not just '\' and '"'.
 	private String escapeJson(@Nullable String value) {
 		if (value == null) {
 			return "";
 		}
-		return value.replace("\\", "\\\\").replace("\"", "\\\"");
+		StringBuilder escaped = new StringBuilder(value.length());
+		for (int i = 0; i < value.length(); i++) {
+			char c = value.charAt(i);
+			switch (c) {
+				case '\\' -> escaped.append("\\\\");
+				case '"' -> escaped.append("\\\"");
+				case '\b' -> escaped.append("\\b");
+				case '\f' -> escaped.append("\\f");
+				case '\n' -> escaped.append("\\n");
+				case '\r' -> escaped.append("\\r");
+				case '\t' -> escaped.append("\\t");
+				default -> {
+					if (c < 0x20) {
+						escaped.append(String.format("\\u%04x", (int) c));
+					}
+					else {
+						escaped.append(c);
+					}
+				}
+			}
+		}
+		return escaped.toString();
 	}
 
 	private enum Codec {

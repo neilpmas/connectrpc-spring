@@ -41,10 +41,14 @@ final class SynthesizedServerCall<ReqT, RespT> extends ServerCall<ReqT, RespT> {
 
 	private final CompletableFuture<RespT> future;
 
-	// Only unset if a misbehaving service calls close() without sendMessage() first;
-	// well-behaved
-	// unary gRPC methods always send exactly one message before closing with Status.OK.
+	// Guarded by `this`: an async/reactive service implementation may call sendMessage()
+	// and close() back from a different thread than the one that started the call, so
+	// both fields need the happens-before guarantee synchronized access provides, not
+	// just
+	// the single-writer assumption a well-behaved unary call would otherwise make safe.
 	private @Nullable RespT message;
+
+	private boolean messageSent;
 
 	SynthesizedServerCall(MethodDescriptor<ReqT, RespT> methodDescriptor, CompletableFuture<RespT> future) {
 		this.methodDescriptor = methodDescriptor;
@@ -57,17 +61,37 @@ final class SynthesizedServerCall<ReqT, RespT> extends ServerCall<ReqT, RespT> {
 	}
 
 	@Override
-	public void sendMessage(RespT message) {
+	public synchronized void sendMessage(RespT message) {
+		// Real gRPC enforces exactly one value for a unary response; a service that calls
+		// this twice is misbehaving, so fail loudly rather than silently keep the last
+		// value.
+		if (this.messageSent) {
+			throw new IllegalStateException(
+					"More than one message sent for method " + this.methodDescriptor.getFullMethodName()
+							+ "; a unary Connect method must send exactly one response message");
+		}
+		this.messageSent = true;
 		this.message = message;
 	}
 
 	@Override
-	@SuppressWarnings("DataFlowIssue") // CompletableFuture.complete(null) is
-										// well-defined;
-	// a well-behaved unary call always sent a message before closing OK, but this can't
-	// be proven statically.
-	public void close(Status status, Metadata trailers) {
-		if (status.isOk()) {
+	@SuppressWarnings("DataFlowIssue") // this.message is guaranteed non-null here: the
+										// !messageSent
+	// branch above already handles the only case where close(OK, ...) runs without a
+	// prior sendMessage(), but the analyzer can't correlate that invariant across two
+	// separate fields.
+	public synchronized void close(Status status, Metadata trailers) {
+		if (status.isOk() && !this.messageSent) {
+			// A misbehaving service closed with Status.OK without ever calling
+			// sendMessage(); completing the future with null here would surface to the
+			// client as a bare 200 OK with an empty body, which looks like success.
+			this.future
+				.completeExceptionally(Status.INTERNAL
+					.withDescription("Method " + this.methodDescriptor.getFullMethodName()
+							+ " completed with an OK status but sent no response message")
+					.asRuntimeException(trailers));
+		}
+		else if (status.isOk()) {
 			this.future.complete(this.message);
 		}
 		else {

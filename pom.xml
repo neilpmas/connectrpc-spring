@@ -250,6 +250,10 @@
                             <publishingServerId>central</publishingServerId>
                             <autoPublish>true</autoPublish>
                             <waitUntil>published</waitUntil>
+                            <!-- Default waitMaxTime (1800s/30min) isn't always enough: the v0.1.3
+                                 release sat in Sonatype's own PUBLISHING queue for over an hour while
+                                 fully validated, which made CI report a false failure. -->
+                            <waitMaxTime>7200</waitMaxTime>
                         </configuration>
                     </plugin>
                 </plugins>

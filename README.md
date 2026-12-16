@@ -1,6 +1,7 @@
 # connectrpc-spring
 
 [![CI](https://github.com/neilpmas/connectrpc-spring/actions/workflows/ci.yml/badge.svg)](https://github.com/neilpmas/connectrpc-spring/actions/workflows/ci.yml)
+[![Maven Central](https://img.shields.io/maven-central/v/dev.neilmason/connectrpc-spring-core)](https://central.sonatype.com/artifact/dev.neilmason/connectrpc-spring-core)
 
 Serves the [Connect protocol](https://connectrpc.com) from your existing gRPC service definitions, on plain Spring WebFlux — no code changes to the service itself. Connect is wire-compatible with ordinary HTTP, so a browser `fetch()` or a plain `curl` can call a gRPC service directly, without a gRPC-Web proxy or a hand-written REST controller. Currently supports unary RPCs only -- see [System Requirements](https://neilpmas.github.io/connectrpc-spring/system-requirements.html) for the full scope.
 
@@ -14,7 +15,7 @@ Full documentation: [neilpmas.github.io/connectrpc-spring](https://neilpmas.gith
 <dependency>
     <groupId>dev.neilmason</groupId>
     <artifactId>connectrpc-spring-core</artifactId>
-    <version>0.1.2</version>
+    <version>0.1.3</version>
 </dependency>
 ```
 

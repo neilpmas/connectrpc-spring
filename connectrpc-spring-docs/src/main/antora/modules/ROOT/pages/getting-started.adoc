@@ -31,7 +31,7 @@ Add one dependency to your build. No local publish step, no other setup -- it's 
 [source,groovy]
 ----
 dependencies {
-    implementation 'dev.neilmason:connectrpc-spring-boot-starter:0.2.1'
+    implementation 'dev.neilmason:connectrpc-spring-boot-starter:0.3.0'
 }
 ----
 
@@ -42,7 +42,7 @@ or, for Maven:
 <dependency>
     <groupId>dev.neilmason</groupId>
     <artifactId>connectrpc-spring-boot-starter</artifactId>
-    <version>0.2.1</version>
+    <version>0.3.0</version>
 </dependency>
 ----
 

@@ -22,6 +22,9 @@ jobs:
           distribution: 'temurin'
           java-version: '24'
           cache: 'maven'
+          # Shares CI's cache key but only compiles, so it downloads less. Saved caches can't be
+          # overwritten, so if this job saved first, CI would be stuck with a partial one.
+          cache-read-only: true
 
       - uses: github/codeql-action/init@v4
         with:

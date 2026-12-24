@@ -27,6 +27,13 @@ jobs:
           distribution: 'temurin'
           java-version: '24'
           cache: 'maven'
+          # Needs Antora plugins that CI never downloads, so hash this file too, giving this job
+          # its own cache key. The rest are setup-java's defaults, which this setting replaces.
+          cache-dependency-path: |
+            **/pom.xml
+            **/.mvn/wrapper/maven-wrapper.properties
+            **/.mvn/extensions.xml
+            .github/workflows/docs.yml
 
       - name: Build Antora site
         run: ./mvnw --batch-mode -pl connectrpc-spring-docs antora:antora
